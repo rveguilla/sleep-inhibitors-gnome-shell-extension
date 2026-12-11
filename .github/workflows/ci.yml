@@ -11,17 +11,46 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    name: Build, Test & Verify
+  lint-workflows:
+    name: Lint Workflows
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run actionlint
+        run: |
+          ACTIONLINT_VERSION="1.7.12"
+          TARBALL="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          EXPECTED_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${TARBALL}"
+          echo "${EXPECTED_SHA256}  ${TARBALL}" | sha256sum -c -
+          tar -xzf "${TARBALL}" actionlint
+          rm -f "${TARBALL}"
+          ./actionlint
+
+  verify:
+    name: Build, Test & Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
@@ -73,26 +102,46 @@ jobs:
           COUNT="$(unzip -Z1 "$ZIP_FILE" | wc -l)"
           test "$COUNT" -eq 6 || { echo "Expected 6 files in $ZIP_FILE, found $COUNT"; exit 1; }
 
+      - name: Generate SHA-256 checksums
+        run: |
+          ZIP_FILE="$(jq -r '.uuid' metadata.json).shell-extension.zip"
+          sha256sum "$ZIP_FILE" > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Upload extension archive artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension-bundle
-          path: '*.shell-extension.zip'
+          path: |
+            *.shell-extension.zip
+            SHA256SUMS
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
-    needs: verify
+    needs: [lint-workflows, verify]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Download verified extension bundle
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: extension-bundle
+
+      - name: Verify bundle checksum
+        run: sha256sum -c SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: '*.shell-extension.zip'
 
       - name: Create GitHub Release
         env:
@@ -101,6 +150,7 @@ jobs:
           ZIP_FILE="$(ls *.shell-extension.zip)"
           gh release create "${GITHUB_REF_NAME}" \
             "${ZIP_FILE}" \
+            "SHA256SUMS" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Sleep Inhibitors ${GITHUB_REF_NAME}" \
             --generate-notes
