@@ -78,7 +78,7 @@ jobs:
           node -e '
             const v = process.argv[1];
             if (!/^(?![. ]+$)[a-zA-Z0-9 .]{1,16}$/.test(v)) {
-              console.error(`Invalid GNOME version-name "${v}" derived from tag "${process.env.GITHUB_REF_NAME}"`);
+              console.error("Invalid GNOME version-name \"" + v + "\" derived from tag \"" + process.env.GITHUB_REF_NAME + "\"");
               process.exit(1);
             }
           ' "$VERSION_NAME"
@@ -147,7 +147,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ZIP_FILE="$(ls *.shell-extension.zip)"
+          ZIP_FILE="$(ls ./*.shell-extension.zip)"
           gh release create "${GITHUB_REF_NAME}" \
             "${ZIP_FILE}" \
             "SHA256SUMS" \
